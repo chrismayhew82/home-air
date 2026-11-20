@@ -1,0 +1,15 @@
+services:
+  home-air:
+    build: .
+    container_name: home-air
+    restart: unless-stopped
+    ports:
+      - "8765:8000"
+    environment:
+      - APP_PASSWORD=${APP_PASSWORD}
+      - TZ=Australia/Brisbane
+    volumes:
+      - home-air-data:/data
+
+volumes:
+  home-air-data:

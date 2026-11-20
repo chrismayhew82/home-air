@@ -1,0 +1,6 @@
+# For Synology DSM 7.1, whose older Docker blocks a system call newer Linux images use to start threads.
+# Use with: docker-compose -f docker-compose.yml -f docker-compose.dsm71.yml up -d --build
+services:
+  home-air:
+    security_opt:
+      - seccomp:unconfined

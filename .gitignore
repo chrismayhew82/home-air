@@ -1,0 +1,10 @@
+.env
+data/
+dist/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.db*
+install-log.txt
+update-log.txt
+.deployed-version
