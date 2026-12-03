@@ -583,7 +583,7 @@ async function viewSetup() {
       <p class="small muted">A new rate applies from now on. Past costs stay as they were.</p>${s.rate_is_example?`<p class="small" style="color:var(--warn)">This is an example rate until you save yours.</p>`:""}</section>
     <section class="panel"><h2>Your ACs</h2>
       <div>${s.units.map(u=>`<div class="item"><div class="grow"><input type="text" aria-label="Name" data-name="${u.id}" value="${esc(u.name)}" maxlength="40"><div class="small muted" style="margin-top:4px">${esc(u.host)}</div></div><button class="text-btn danger" data-del="${u.id}">Remove</button></div>`).join("")||`<p class="muted">No ACs yet. Find them below.</p>`}</div>
-      <form id="scan" class="row"><label class="field grow"><span>Find ACs on this network</span><input type="text" name="subnet" value="192.168.4.0/24" required></label><button class="secondary" style="align-self:end">Find ACs</button></form>
+      <form id="scan" class="row"><label class="field grow"><span>Find ACs on this network</span><input type="text" name="subnet" value="${esc(s.units[0]?s.units[0].host.split(".").slice(0,3).join(".")+".0/24":"192.168.68.0/24")}" required></label><button class="secondary" style="align-self:end">Find ACs</button></form>
       <div id="found" class="stack"></div>
       <form id="add" class="stack"><h3>Add by address</h3><div class="two"><label class="field"><span>Room name</span><input type="text" name="name" required maxlength="40"></label><label class="field"><span>IP address</span><input type="text" name="host" required inputmode="decimal"></label></div><div><button class="primary">Add AC</button></div></form>
       <p class="small muted">Each AC allows four paired apps. This app uses one, and Remove frees it.</p></section>

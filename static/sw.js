@@ -1,5 +1,5 @@
 // Keeps the app shell available offline. Live AC data always comes from the network.
-const CACHE = "home-air-5";
+const CACHE = "home-air-6";
 const SHELL = ["/", "/static/app.css", "/static/airflow.js", "/static/app.js", "/static/manifest.webmanifest"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))));
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))));

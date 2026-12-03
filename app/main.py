@@ -398,7 +398,7 @@ def create_app(db_path: str | None = None, password: str | None = None, *, engin
         try:
             net = ipaddress.ip_network(subnet, strict=False)
         except ValueError as ex:
-            raise HTTPException(422, "Enter a network like 192.168.4.0/24.") from ex
+            raise HTTPException(422, "Enter a network like 192.168.68.0/24.") from ex
         if not net.is_private or net.prefixlen != 24:
             raise HTTPException(422, "Enter a private home network ending in /24.")
         found = await wfrac.scan(request.app.state.session, str(net))
