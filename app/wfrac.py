@@ -206,8 +206,12 @@ async def scan(session: aiohttp.ClientSession, subnet: str, port: int = 51443) -
                 writer.close()
             except (OSError, TimeoutError):
                 return None
-            airco = await probe(session, host, port)
-            return {"host": host, "airco_id": airco} if airco else None
+            for attempt in range(3):  # a module busy answering a poll can miss one probe
+                airco = await probe(session, host, port)
+                if airco:
+                    return {"host": host, "airco_id": airco}
+                await asyncio.sleep(2)
+            return None
 
     found = await asyncio.gather(*(check(str(h)) for h in ipaddress.ip_network(subnet, strict=False).hosts()))
     return [f for f in found if f]
