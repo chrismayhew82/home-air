@@ -544,3 +544,21 @@ def test_untangles_two_acs_whose_addresses_swapped(tmp_path):
             assert db.one("SELECT host FROM units WHERE id=?", ua)["host"] == "127.0.0.5"
             assert db.one("SELECT host FROM units WHERE id=?", ub)["host"] == "127.0.0.9"
     run(go())
+
+
+def test_follows_tapo_hub_to_new_address(tmp_path):
+    async def go():
+        async with Rig() as r:
+            db, e, (uid,) = await _engine(r, tmp_path, [FakeUnit("A")], time.time)
+            async def reader(host, *a):
+                if host != "192.168.68.90": raise tapo.TapoError("gone")
+                return [{"id": "a", "name": "x", "temperature": 23.4, "humidity": 61}]
+            async def finder(net, user, pw, ids):
+                assert net == "192.168.68.0/24" and ids == {"a"}; return "192.168.68.90"
+            e.tapo_reader, e.hub_finder = reader, finder
+            db.set("tapo_host", "192.168.68.60"); db.set("tapo_username", "u"); db.set("tapo_password", "p")
+            db.run("UPDATE units SET tapo_device_id='a' WHERE id=?", uid)
+            await e.poll_tapo()
+            assert db.get("tapo_host") == "192.168.68.90" and e.tapo_error is None
+            assert e.sensor[uid]["humidity"] == 61
+    run(go())

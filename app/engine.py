@@ -66,6 +66,8 @@ class Engine:
         self.failures: dict[int, int] = {}
         self.sensor: dict[int, dict[str, Any]] = {}
         self.tapo_reader = tapo.read_sensors
+        self.hub_finder = tapo.find_hub
+        self.last_hub_search = 0.0
         self.tapo_error: str | None = None
         self.humid_since: dict[int, float] = {}
         self.on_since: dict[int, float] = {}
@@ -268,12 +270,38 @@ class Engine:
             found = await self.tapo_reader(host, user, password)
         except tapo.TapoError as ex:
             self.tapo_error = str(ex)
-            return
+            moved = await self.find_tapo_hub(host, user, password, set(links))
+            if not moved:
+                return
+            host = moved
+            try:
+                found = await self.tapo_reader(host, user, password)
+            except tapo.TapoError as ex2:
+                self.tapo_error = str(ex2)
+                return
         self.tapo_error = None
         for sensor in found:
             uid = links.get(sensor["id"])
             if uid is not None:
                 self.set_sensor(uid, sensor["humidity"], sensor["temperature"])
+
+    async def find_tapo_hub(self, host: str, user: str, password: str, sensor_ids: set[str]) -> str | None:
+        """The hub may have a new address after a power cut. Look for it, at most every 10 minutes."""
+        now = self.clock()
+        if now - self.last_hub_search < RELOCATE_EVERY_SECONDS:
+            return None
+        self.last_hub_search = now
+        try:
+            net = str(ipaddress.ip_network(f"{host}/24", strict=False))
+        except ValueError:
+            return None
+        new = await self.hub_finder(net, user, password, sensor_ids)
+        if new and new != host:
+            log.info("Tapo hub moved from %s to %s", host, new)
+            self.db.set("tapo_host", new)
+            self.event(None, "moved", f"Found the Tapo hub at its new address {new}")
+            return new
+        return None
 
     # ---- commands ----------------------------------------------------------
     async def command(self, unit_id: int, changes: dict[str, Any], source: str, text: str | None = None) -> dict[str, Any]:

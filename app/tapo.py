@@ -1,6 +1,8 @@
 """Optional read-only temperature and humidity from Tapo sensors, through their hub, on your own network."""
 from __future__ import annotations
 
+import asyncio
+import ipaddress
 from typing import Any
 
 from kasa import Credentials, Device, Discover, KasaException, Module
@@ -38,3 +40,33 @@ async def read_sensors(host: str, username: str, password: str) -> list[dict[str
     finally:
         if hub is not None:
             await hub.disconnect()
+
+
+async def find_hub(subnet: str, username: str, password: str, sensor_ids: set[str]) -> str | None:
+    """Search a /24 home network for the Tapo hub that holds these sensors.
+    Used when the hub has been given a new address (for example after a power cut)."""
+    gate = asyncio.Semaphore(32)
+
+    async def answers(host: str) -> str | None:
+        async with gate:
+            try:
+                dev = await Discover.discover_single(host, timeout=3)
+            except (KasaException, OSError, TimeoutError):
+                return None
+            if dev is None:
+                return None
+            try:
+                await dev.disconnect()
+            except Exception:
+                pass
+            return host
+
+    hosts = [h for h in await asyncio.gather(*(answers(str(h)) for h in ipaddress.ip_network(subnet, strict=False).hosts())) if h]
+    for host in hosts:
+        try:
+            sensors = await read_sensors(host, username, password)
+        except TapoError:
+            continue
+        if any(s["id"] in sensor_ids for s in sensors):
+            return host
+    return None
