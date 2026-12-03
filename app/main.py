@@ -365,12 +365,19 @@ def create_app(db_path: str | None = None, password: str | None = None, *, engin
                 "units": db.all("SELECT id,name,host,port,kw_estimate,auto_off_hours,sensibo_pod_id,tapo_device_id FROM units ORDER BY sort,id")}
 
     @app.patch("/api/settings", dependencies=guard)
-    def patch_settings(body: Settings):
+    async def patch_settings(body: Settings, request: Request):
         changed = body.model_dump(exclude_none=True)
         for key, value in changed.items():
             db.set(key, value)
         if "rate_c_per_kwh" in changed:
             db.set("rate_is_example", False)
+        if any(k.startswith("tapo_") for k in changed):
+            e = engine(request)
+            e.tapo_error = None  # check the new details now, so the page shows a current result
+            try:
+                await asyncio.wait_for(e.poll_tapo(), 25)
+            except asyncio.TimeoutError:
+                e.tapo_error = "The Tapo hub took too long to answer. Home Air will keep trying."
         return {"ok": True}
 
     @app.get("/api/sensibo/pods", dependencies=guard)
