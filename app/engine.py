@@ -15,7 +15,7 @@ from pywfrac import WfRacError
 
 from . import energy, maintenance, sensibo, tapo
 from .db import DB
-from .wfrac import Identity, Refused, UnitClient, scan
+from .wfrac import Identity, Refused, UnitClient, WrongUnit, scan
 
 log = logging.getLogger("homeair")
 TZ = ZoneInfo("Australia/Brisbane")
@@ -27,6 +27,7 @@ MAX_RUN_STEP_SECONDS = 300
 MAINTENANCE_CHECK_SECONDS = 3600
 OFFLINE_AFTER_FAILURES = 3
 RELOCATE_EVERY_SECONDS = 600
+IDENTITY_CHECK_SECONDS = 900
 KEEP_FULL_DETAIL_DAYS = 90
 MODES = ["Auto", "Cool", "Heat", "Fan", "Dry"]
 WATCHED = ("power", "mode", "setpoint")
@@ -89,6 +90,7 @@ class Engine:
     def start(self) -> None:
         self.tasks = [asyncio.create_task(self._forever(self.poll_all, POLL_SECONDS)),
                       asyncio.create_task(self._forever(self.tick, 15)),
+                      asyncio.create_task(self._forever(self.check_identity, IDENTITY_CHECK_SECONDS)),
                       asyncio.create_task(self._forever(self.poll_sensibo, SENSIBO_SECONDS)),
                       asyncio.create_task(self._forever(self.poll_tapo, TAPO_SECONDS)),
                       asyncio.create_task(self._forever(self.check_maintenance, MAINTENANCE_CHECK_SECONDS)),
@@ -122,6 +124,11 @@ class Engine:
             return
         try:
             state = await client.read()
+        except WrongUnit as ex:
+            log.warning("unit %s: %s", unit_id, ex)
+            self.failures[unit_id] = OFFLINE_AFTER_FAILURES
+            await self.relocate(force=True)
+            return
         except (WfRacError, KeyError, ValueError, OSError) as ex:
             log.info("unit %s not answering: %s", unit_id, ex)
             self.failures[unit_id] = self.failures.get(unit_id, 0) + 1
@@ -135,11 +142,28 @@ class Engine:
         await self.resolve(unit_id, "offline")
         await self.record(unit_id, state)
 
-    async def relocate(self) -> None:
+    async def check_identity(self) -> None:
+        """Make sure each address still holds the same AC. After a power cut the router
+        can swap two ACs' addresses, and both still answer, so polling alone won't notice."""
+        swapped = False
+        for unit_id, client in list(self.clients.items()):
+            try:
+                seen = await client.whoami()
+            except (WfRacError, KeyError, ValueError, OSError):
+                continue  # offline is handled by polling
+            if client.id.airco_id and seen != client.id.airco_id:
+                log.warning("unit %s: a different AC (%s) is at %s", unit_id, seen, client.id.host)
+                self.failures[unit_id] = OFFLINE_AFTER_FAILURES
+                swapped = True
+            await self.sleep(2)
+        if swapped:
+            await self.relocate(force=True)
+
+    async def relocate(self, force: bool = False) -> None:
         """After a power cut the router can hand an AC a new address. Scan the home
         network for each offline AC's ID and follow it to its new address."""
         now = self.clock()
-        if now - self.last_relocate < RELOCATE_EVERY_SECONDS:
+        if not force and now - self.last_relocate < RELOCATE_EVERY_SECONDS:
             return
         self.last_relocate = now
         lost = {u["airco_id"]: u for u in self.db.all("SELECT * FROM units")
@@ -152,7 +176,9 @@ class Engine:
                 unit = lost.get(found["airco_id"])
                 if unit and found["host"] != unit["host"]:
                     log.info("%s moved from %s to %s", unit["name"], unit["host"], found["host"])
-                    self.db.run("UPDATE units SET host=? WHERE id=?", found["host"], unit["id"])
+                    # forget the counter from whichever AC was at the old address, so no bogus cost
+                    self.db.run("UPDATE units SET host=?, last_raw_kwh=NULL WHERE id=?", found["host"], unit["id"])
+                    self.state.pop(unit["id"], None)
                     self.attach(self.db.one("SELECT * FROM units WHERE id=?", unit["id"]))
                     self.event(unit["id"], "moved", f"Found {unit['name']} at its new address {found['host']}")
                     self.failures[unit["id"]] = 0

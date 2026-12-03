@@ -522,3 +522,25 @@ def test_follows_ac_to_new_address_after_power_cut(tmp_path):
             await e.poll_unit(uid)
             assert db.all("SELECT kind FROM alerts WHERE resolved_ts IS NULL") == []
     run(go())
+
+
+def test_untangles_two_acs_whose_addresses_swapped(tmp_path):
+    async def go():
+        async with Rig() as r:
+            t = [1_790_000_000.0]
+            a, b = FakeUnit("A"), FakeUnit("B")
+            db, e, (ua, ub) = await _engine(r, tmp_path, [a, b], lambda: t[0])
+            port = lambda uid: db.one("SELECT port FROM units WHERE id=?", uid)["port"]
+            pa, pb = port(ua), port(ub)
+            # router swapped them: each row now points at the other AC; both still answer
+            db.run("UPDATE units SET host='127.0.0.1', port=? WHERE id=?", pb, ua)
+            db.run("UPDATE units SET host='127.0.0.1', port=? WHERE id=?", pa, ub)
+            for uid in (ua, ub):
+                e.attach(db.one("SELECT * FROM units WHERE id=?", uid))
+            async def scanner(session, net):
+                return [{"host": "127.0.0.5", "airco_id": a.airco_id}, {"host": "127.0.0.9", "airco_id": b.airco_id}]
+            e.scanner = scanner
+            await e.check_identity()
+            assert db.one("SELECT host FROM units WHERE id=?", ua)["host"] == "127.0.0.5"
+            assert db.one("SELECT host FROM units WHERE id=?", ub)["host"] == "127.0.0.9"
+    run(go())

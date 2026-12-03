@@ -58,6 +58,10 @@ class Refused(Exception):
     """The unit would not apply a command."""
 
 
+class WrongUnit(OSError):
+    """A different AC answered at this unit's address (the router swapped them)."""
+
+
 @dataclass
 class Identity:
     host: str
@@ -126,8 +130,15 @@ class UnitClient:
 
     async def _read_raw(self) -> tuple[Aircon, int | None]:
         response = await patient(lambda: self.repo.get_aircon_stats(self.id.airco_id), self.sleep, self.repo)
+        seen = response.get("airconId")
+        if seen and self.id.airco_id and seen != self.id.airco_id:
+            raise WrongUnit(f"A different AC ({seen}) answered at {self.id.host}.")
         expires = response.get("expires")
         return self.parser.translate_bytes(response["airconStat"]), expires if isinstance(expires, int) else None
+
+    async def whoami(self) -> str:
+        """The ID of whichever AC is at this address right now."""
+        return await patient(self.repo.get_airco_id, self.sleep, self.repo)
 
     async def read(self) -> dict[str, Any]:
         async with self.lock:
