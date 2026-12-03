@@ -181,3 +181,22 @@ async def probe(session: aiohttp.ClientSession, host: str, port: int) -> str | N
         return await asyncio.wait_for(repo.get_airco_id(), 8)
     except (WfRacError, KeyError, ValueError, TimeoutError, OSError):
         return None
+
+
+async def scan(session: aiohttp.ClientSession, subnet: str, port: int = 51443) -> list[dict[str, str]]:
+    """Every WF-RAC module on a /24 home network, as {host, airco_id}."""
+    import ipaddress
+    gate = asyncio.Semaphore(32)
+
+    async def check(host: str):
+        async with gate:
+            try:
+                _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), 1.5)
+                writer.close()
+            except (OSError, TimeoutError):
+                return None
+            airco = await probe(session, host, port)
+            return {"host": host, "airco_id": airco} if airco else None
+
+    found = await asyncio.gather(*(check(str(h)) for h in ipaddress.ip_network(subnet, strict=False).hosts()))
+    return [f for f in found if f]

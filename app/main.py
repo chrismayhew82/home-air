@@ -401,22 +401,9 @@ def create_app(db_path: str | None = None, password: str | None = None, *, engin
             raise HTTPException(422, "Enter a network like 192.168.4.0/24.") from ex
         if not net.is_private or net.prefixlen != 24:
             raise HTTPException(422, "Enter a private home network ending in /24.")
-        session = request.app.state.session
-        gate = asyncio.Semaphore(32)
-
-        async def check(host: str):
-            async with gate:
-                try:
-                    _, writer = await asyncio.wait_for(asyncio.open_connection(host, 51443), 1.5)
-                    writer.close()
-                except (OSError, TimeoutError):
-                    return None
-                airco = await wfrac.probe(session, host, 51443)
-                return {"host": host, "airco_id": airco} if airco else None
-
-        found = await asyncio.gather(*(check(str(h)) for h in net.hosts()))
+        found = await wfrac.scan(request.app.state.session, str(net))
         known = {u["host"] for u in db.all("SELECT host FROM units")}
-        return [{**f, "added": f["host"] in known} for f in found if f]
+        return [{**f, "added": f["host"] in known} for f in found]
 
     @app.post("/api/units", dependencies=guard)
     async def add_unit(body: NewUnit, request: Request):

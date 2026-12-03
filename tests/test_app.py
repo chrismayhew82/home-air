@@ -501,3 +501,24 @@ def test_busy_module_is_retried():
             with pytest.raises(Exception):
                 await c.read()                       # still busy after every wait: gives up
     run(go())
+
+
+def test_follows_ac_to_new_address_after_power_cut(tmp_path):
+    async def go():
+        async with Rig() as r:
+            t = [1_790_000_000.0]
+            u = FakeUnit("A")
+            db, e, (uid,) = await _engine(r, tmp_path, [u], lambda: t[0])
+            db.run("UPDATE units SET host='127.0.0.9' WHERE id=?", uid)  # router moved it
+            e.attach(db.one("SELECT * FROM units WHERE id=?", uid))
+            scans = []
+            async def scanner(session, net):
+                scans.append(net); return [{"host": "127.0.0.1", "airco_id": u.airco_id}]
+            e.scanner = scanner
+            for _ in range(3):
+                await e.poll_unit(uid)
+            assert scans == ["127.0.0.0/24"]
+            assert db.one("SELECT host FROM units WHERE id=?", uid)["host"] == "127.0.0.1"
+            await e.poll_unit(uid)
+            assert db.all("SELECT kind FROM alerts WHERE resolved_ts IS NULL") == []
+    run(go())

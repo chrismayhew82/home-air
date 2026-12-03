@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import time
@@ -14,7 +15,7 @@ from pywfrac import WfRacError
 
 from . import energy, maintenance, sensibo, tapo
 from .db import DB
-from .wfrac import Identity, Refused, UnitClient
+from .wfrac import Identity, Refused, UnitClient, scan
 
 log = logging.getLogger("homeair")
 TZ = ZoneInfo("Australia/Brisbane")
@@ -25,6 +26,7 @@ SENSOR_STALE_SECONDS = 1200
 MAX_RUN_STEP_SECONDS = 300
 MAINTENANCE_CHECK_SECONDS = 3600
 OFFLINE_AFTER_FAILURES = 3
+RELOCATE_EVERY_SECONDS = 600
 KEEP_FULL_DETAIL_DAYS = 90
 MODES = ["Auto", "Cool", "Heat", "Fan", "Dry"]
 WATCHED = ("power", "mode", "setpoint")
@@ -70,6 +72,8 @@ class Engine:
         self.expect_until: dict[int, float] = {}
         self.sensibo_error: str | None = None
         self.tasks: list[asyncio.Task] = []
+        self.last_relocate = 0.0
+        self.scanner = scan
         for unit in db.all("SELECT * FROM units"):
             self.attach(unit)
 
@@ -125,10 +129,33 @@ class Engine:
                 if unit_id in self.state:
                     self.state[unit_id]["online"] = False
                 await self.alert(unit_id, "offline", f"{self.name(unit_id)} is not answering on the network.")
+                await self.relocate()
             return
         self.failures[unit_id] = 0
         await self.resolve(unit_id, "offline")
         await self.record(unit_id, state)
+
+    async def relocate(self) -> None:
+        """After a power cut the router can hand an AC a new address. Scan the home
+        network for each offline AC's ID and follow it to its new address."""
+        now = self.clock()
+        if now - self.last_relocate < RELOCATE_EVERY_SECONDS:
+            return
+        self.last_relocate = now
+        lost = {u["airco_id"]: u for u in self.db.all("SELECT * FROM units")
+                if self.failures.get(u["id"], 0) >= OFFLINE_AFTER_FAILURES}
+        if not lost:
+            return
+        nets = {str(ipaddress.ip_network(f"{u['host']}/24", strict=False)) for u in lost.values()}
+        for net in nets:
+            for found in await self.scanner(self.session, net):
+                unit = lost.get(found["airco_id"])
+                if unit and found["host"] != unit["host"]:
+                    log.info("%s moved from %s to %s", unit["name"], unit["host"], found["host"])
+                    self.db.run("UPDATE units SET host=? WHERE id=?", found["host"], unit["id"])
+                    self.attach(self.db.one("SELECT * FROM units WHERE id=?", unit["id"]))
+                    self.event(unit["id"], "moved", f"Found {unit['name']} at its new address {found['host']}")
+                    self.failures[unit["id"]] = 0
 
     async def record(self, unit_id: int, state: dict[str, Any]) -> None:
         now = self.clock()
